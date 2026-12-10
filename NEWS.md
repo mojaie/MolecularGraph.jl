@@ -1,5 +1,14 @@
 # NEWS
 
+## Unreleased
+
+- MCS functions (`connected_mcis`, `disconnected_mcis`, `tdmcis` and their MCES versions)
+  returned a one-atom (or one-bond) match between incompatible atoms or bonds when the
+  molecules had nothing in common (e.g. benzene and hydrogen peroxide). They now return an
+  empty mapping in that case.
+- `ConstraintArrayMCIS` and `ConstraintArrayMCES` have a new field `vattrs` (the attribute of
+  each vertex) after `nv`. Constraints serialized by earlier versions must be regenerated.
+
 ## v1.1.1
 
 - `coordgen` released none of its native memory: every call left the coordgenlibs sketcher
