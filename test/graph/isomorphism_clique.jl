@@ -40,6 +40,7 @@
     @test length(gi.pairs) == length(gi.distances) == length(gi.vattrs1) == length(gi.eattrs) == 6
     gi = mcis_constraints(Val(:shortest), path_graph(4), vmatchvec=v -> 10v, ematchvec=(u, v) -> u + v)
     @test gi isa ConstraintArrayMCIS{Int,UInt8,Int,Int}
+    @test gi.vattrs == [10, 20, 30, 40]
     @test gi.vattrs1 == [10 * u for (u, v) in gi.pairs]
     @test gi.vattrs2 == [10 * v for (u, v) in gi.pairs]
     @test gi.eattrs == [u + v for (u, v) in gi.pairs]
@@ -91,6 +92,7 @@ end
     hi = mcis_constraints(Val(:connection), h)
     @test length(maximum_common_subgraph(gi, hi)[1]) == 5
     hij = JSON.parse(JSON.json(hi), ConstraintArrayMCIS{Int,Bool,Int,Int})
+    @test hij.vattrs == hi.vattrs
     @test length(maximum_common_subgraph(gi, hij)[1]) == 5
     ge = mces_constraints(Val(:connection), g)
     he = mces_constraints(Val(:connection), h)
@@ -107,6 +109,12 @@ end
     he = mces_constraints(Val(:connection), h)
     @test length(maximum_common_subgraph(ge, he)[1]) == 2  # delta-Y transformation
     @test length(maximum_common_subgraph(he, ge)[1]) == 2  # delta-Y transformation
+
+    # vertex attributes must cover every vertex
+    gi = mcis_constraints(Val(:connection), path_graph(3))
+    bad = ConstraintArrayMCIS{Int,Bool,Int,Int}(
+        gi.nv, gi.vattrs[1:2], gi.pairs, gi.distances, gi.vattrs1, gi.vattrs2, gi.eattrs)
+    @test_throws "constraints have 2 vertex attributes for 3 vertices" maximum_common_subgraph(gi, bad)
     # global_logger(default_logger)
 end
 

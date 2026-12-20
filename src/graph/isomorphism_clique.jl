@@ -11,11 +11,14 @@ abstract type ConstraintArrayMCS{T} end
 Serializable constraints of a graph for maximum common node-induced subgraph (MCIS) calculation
 by [`maximum_common_subgraph`](@ref).
 
-It has the node pairs, distances (or connections) between the paired nodes, and vertex/edge
-attributes for matching. See [`mcis_constraints`](@ref).
+It has the attribute of each node (`vattrs`, indexed by node), the node pairs, distances
+(or connections) between the paired nodes, and vertex/edge attributes of each pair for
+matching. Nodes are matched only if their attributes are equal. See
+[`mcis_constraints`](@ref).
 """
 struct ConstraintArrayMCIS{T,D,V,E} <: ConstraintArrayMCS{T}  # Serializable
     nv::Int
+    vattrs::Vector{V}
     pairs::Vector{Tuple{T,T}}
     distances::Vector{D}
     vattrs1::Vector{V}
@@ -30,11 +33,13 @@ end
 Serializable constraints of a graph for maximum common edge-induced subgraph (MCES)
 calculation by [`maximum_common_subgraph`](@ref).
 
-Constraints are defined on the line graph, and the mapping of line graph vertices to the
-original edges and Δ-Y exchange information are also stored. See [`mces_constraints`](@ref).
+Constraints are defined on the line graph (`vattrs` is indexed by line graph vertex), and
+the mapping of line graph vertices to the original edges and Δ-Y exchange information are
+also stored. See [`mces_constraints`](@ref).
 """
 struct ConstraintArrayMCES{T,D,V,E} <: ConstraintArrayMCS{T}  # Serializable
     nv::Int
+    vattrs::Vector{V}
     pairs::Vector{Tuple{T,T}}
     distances::Vector{D}
     vattrs1::Vector{V}
@@ -130,8 +135,9 @@ function mcis_constraints(pairs::AbstractVector{<:Tuple}, distarr::Vector{T}, g:
         push!(vatt2, vmatchvec(v))
         push!(eatt, ematchvec(u, v))
     end
+    vatt = Int[vmatchvec(v) for v in vertices(g)]
     return ConstraintArrayMCIS{U,T,Int,Int}(
-        nv(g), pairs, distarr, vatt1, vatt2, eatt)
+        nv(g), vatt, pairs, distarr, vatt1, vatt2, eatt)
 end
 
 function mcis_constraints(::Val{:connection}, g::SimpleGraph; kwargs...)
@@ -173,9 +179,10 @@ function mces_constraints(pairs, distarr::Vector{T}, lg, revmap, shared, g::Simp
         push!(vatt2, lgvmatchvec(v))
         push!(eatt, lgematchvec(u, v))
     end
+    vatt = Int[lgvmatchvec(v) for v in vertices(lg)]
     vmatch = (u, v) -> vmatchvec(u) == vmatchvec(v)
     return ConstraintArrayMCES{U,T,Int,Int}(
-        nv(lg), pairs, distarr, vatt1, vatt2, eatt, revmap,
+        nv(lg), vatt, pairs, distarr, vatt1, vatt2, eatt, revmap,
         delta_edges(g, vmatch), y_edges(g, vmatch))
 end
 
@@ -198,11 +205,11 @@ function mces_constraints(::Val{:any}, g::SimpleGraph; kwargs...)
 end
 
 
-function mces_postprocess(g::ConstraintArrayMCES, h::ConstraintArrayMCES)
+function mces_postprocess(g::ConstraintArrayMCES, h::ConstraintArrayMCES, vmap)
     return function (state)
         length(state.Q) > length(state.maxsofar) || return
         # modprod reverse mapping
-        lnnodemap = Dict(div(i - 1, h.nv) + 1 => mod(i - 1, h.nv) + 1 for i in state.Q)  # lg(v) => lh(v)
+        lnnodemap = Dict(div(vmap[i] - 1, h.nv) + 1 => mod(vmap[i] - 1, h.nv) + 1 for i in state.Q)  # lg(v) => lh(v)
         emap = Dict(g.revmap[m] => h.revmap[n] for (m, n) in lnnodemap)  # g(e) => h(e)
         # Δ-Y check
         delta_y_correction!(emap, g.delta_edges, g.y_edges, h.delta_edges, h.y_edges)
@@ -213,16 +220,19 @@ function mces_postprocess(g::ConstraintArrayMCES, h::ConstraintArrayMCES)
 end
 
 
-function connfuncgen(modprod::SimpleGraph{T}, g::ConstraintArrayMCS{T}, h::ConstraintArrayMCS{T}) where T
+# `vmap[i]` is the full modular product vertex of `modprod` vertex `i`
+# (see `compatible_product`).
+function connfuncgen(modprod::SimpleGraph{T}, vmap::AbstractVector{<:Integer},
+        g::ConstraintArrayMCS{T}, h::ConstraintArrayMCS{T}) where T
     eltype(g.distances) === Bool || error(
         "topological constraint cannot be used for c-clique detection")
     conn = [Set{T}() for _ in vertices(modprod)]
     disconn = [Set{T}() for _ in vertices(modprod)]
     distmap = Dict(u_edge(T, u, v) => d for ((u, v), d) in zip(g.pairs, g.distances))
     for i in vertices(modprod)
-        u = div(i - 1, h.nv) + 1
+        u = div(vmap[i] - 1, h.nv) + 1
         for nbr in neighbors(modprod, i)
-            v = div(nbr - 1, h.nv) + 1
+            v = div(vmap[nbr] - 1, h.nv) + 1
             container = distmap[u_edge(T, u, v)] ? conn : disconn
             push!(container[i], nbr)
         end
@@ -278,6 +288,28 @@ end
 
 
 """
+    compatible_product(g::ConstraintArrayMCS, h::ConstraintArrayMCS; kwargs...) -> (SimpleGraph, Vector)
+
+Return the subgraph of `modular_product(g, h)` induced by the vertices that pair a vertex of
+`g` with a vertex of `h` having the same attribute (`vattrs`), and the mapping of its vertices
+to the vertices of the modular product.
+
+Every edge of the modular product joins two such vertices, so the other vertices are
+isolated. They are excluded because a clique search would report any one of them as a
+one-vertex common subgraph (issue #163).
+"""
+function compatible_product(g::ConstraintArrayMCS, h::ConstraintArrayMCS; kwargs...)
+    for c in (g, h)
+        length(c.vattrs) == c.nv || throw(ArgumentError(
+            "constraints have $(length(c.vattrs)) vertex attributes for $(c.nv) vertices"))
+    end
+    prod = modular_product(g, h; kwargs...)
+    keep = [(i - 1) * h.nv + j for i in 1:g.nv for j in 1:h.nv if g.vattrs[i] == h.vattrs[j]]
+    return induced_subgraph(prod, keep)
+end
+
+
+"""
     maximum_common_subgraph(g::ConstraintArrayMCIS, h::ConstraintArrayMCIS;
         connected=false, kwargs...) -> (Dict, Symbol)
 
@@ -285,14 +317,15 @@ Compute maximum common node-induced subgraph (MCIS) between the two MCS constrai
 """
 function maximum_common_subgraph(
         g::ConstraintArrayMCIS, h::ConstraintArrayMCIS; connected=false, kwargs...)
-    prod = modular_product(g, h; kwargs...)
+    prod, vmap = compatible_product(g, h; kwargs...)
     if connected
-        maxclique, status = maximum_conn_clique(prod, connfunc=connfuncgen(prod, g, h); kwargs...)
+        maxclique, status = maximum_conn_clique(
+            prod, connfunc=connfuncgen(prod, vmap, g, h); kwargs...)
     else
         maxclique, status = maximum_clique_mg(prod; kwargs...)
     end
     # modprod reverse mapping
-    nmap = Dict(div(i - 1, h.nv) + 1 => mod(i - 1, h.nv) + 1 for i in maxclique)
+    nmap = Dict(div(vmap[i] - 1, h.nv) + 1 => mod(vmap[i] - 1, h.nv) + 1 for i in maxclique)
     return nmap, status
 end
 
@@ -306,13 +339,13 @@ Compute maximum common edge-induced subgraph (MCES) between the two MCS constrai
 function maximum_common_subgraph(
         g::ConstraintArrayMCES{T,D,V,E}, h::ConstraintArrayMCES{T,D,V,E};
         connected=false, kwargs...) where {T,D,V,E}
-    prod = modular_product(g, h; kwargs...)
+    prod, vmap = compatible_product(g, h; kwargs...)
     if connected
         return maximum_conn_clique(
-            Dict{Edge{T},Edge{T}}, prod, connfunc=connfuncgen(prod, g, h),
-            postprocess=mces_postprocess(g, h); kwargs...)
+            Dict{Edge{T},Edge{T}}, prod, connfunc=connfuncgen(prod, vmap, g, h),
+            postprocess=mces_postprocess(g, h, vmap); kwargs...)
     else
         return maximum_clique_mg(
-            Dict{Edge{T},Edge{T}}, prod, postprocess=mces_postprocess(g, h); kwargs...)
+            Dict{Edge{T},Edge{T}}, prod, postprocess=mces_postprocess(g, h, vmap); kwargs...)
     end
 end

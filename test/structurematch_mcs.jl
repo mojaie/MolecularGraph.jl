@@ -76,11 +76,13 @@ end
     @test c.nv == 4
     @test c.pairs == [(1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)]
     @test c.distances == Bool[1, 0, 0, 1, 0, 1]
+    @test c.vattrs == [vvec(i) for i in 1:4]
     @test c.vattrs1 == [vvec(u) for (u, v) in c.pairs]
     @test c.vattrs2 == [vvec(v) for (u, v) in c.pairs]
     c = mces_constraints(BuOH)
     @test c isa ConstraintArrayMCES{Int,Bool,Int,Int}
     @test c.nv == 3  # bonds
+    @test length(c.vattrs) == 3
     @test issetequal(values(c.revmap), edges(BuOH.graph))
 
     hexane = smilestomol("CCCCCC")
@@ -102,6 +104,7 @@ end
         hj = JSON.parse(JSON.json(h), typeof(h))
         @test hj.pairs == h.pairs
         @test hj.distances == h.distances
+        @test hj.vattrs == h.vattrs
         @test length(maximum_common_subgraph(constraints(cyclohexane), hj)[1]) == 4
     end
 end
@@ -157,6 +160,37 @@ end
     @test issubset(keys(emap), edges(mol1.graph))
     @test issubset(values(emap), edges(mol2.graph))
     @test is_connected(induced_subgraph(mol1.graph, collect(keys(emap)))[1])
+end
+
+@testset "mcs_incompatible" begin
+    # issue #163: atoms and bonds with no compatible counterpart are not matched
+    benzene = smilestomol("c1ccccc1")
+    peroxide = smilestomol("OO")
+    formaldehyde = smilestomol("C=O")
+    for f in (disconnected_mcis, connected_mcis, tdmcis)
+        @test f(benzene, peroxide) == (Dict{Int,Int}(), :done)
+        @test f(peroxide, benzene) == (Dict{Int,Int}(), :done)
+        # only the sp2 carbon of formaldehyde is compatible with benzene's carbons
+        nmap, status = f(benzene, formaldehyde)
+        @test status == :done
+        @test length(nmap) == 1 && only(values(nmap)) == 1
+        nmap, status = f(formaldehyde, benzene)
+        @test status == :done
+        @test length(nmap) == 1 && only(keys(nmap)) == 1
+    end
+    for f in (disconnected_mces, connected_mces, tdmces)
+        for (mol1, mol2) in ((benzene, peroxide), (benzene, formaldehyde), (formaldehyde, benzene))
+            emap, status = f(mol1, mol2)
+            @test status == :done
+            @test isempty(emap)
+        end
+    end
+    # molecules and fragments without any atom pair constraint
+    for f in (disconnected_mcis, connected_mcis, tdmcis)
+        @test f(smilestomol("C"), smilestomol("O")) == (Dict{Int,Int}(), :done)
+        @test f(smilestomol("C"), smilestomol("OC")) == (Dict(1 => 2), :done)
+    end
+    @test tdmcis(smilestomol("CC.[Na+]"), smilestomol("[Na+].OO")) == (Dict(3 => 1), :done)
 end
 
 @testset "mcs_timeout_targetsize" begin
