@@ -8,6 +8,7 @@
   empty mapping in that case.
 - `ConstraintArrayMCIS` and `ConstraintArrayMCES` have a new field `vattrs` (the attribute of
   each vertex) after `nv`. Constraints serialized by earlier versions must be regenerated.
+- The `wclogp` contribution of ionic halogens (`Hal`) was -0.2996 instead of -2.996.
 
 ## v1.1.1
 
