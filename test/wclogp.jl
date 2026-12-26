@@ -23,6 +23,9 @@
     ]
     @test wclogp(mol2, 2) == 2.75
 
+    # Ionic halogen (Hal)
+    @test wclogp(smilestomol("[Cl-]"), 3) == -2.996
+
     # Test molecules
     TESTMOL_DIR = joinpath(dirname(@__FILE__), "..", "assets", "test")
     aliphatic = sdftomol(open(joinpath(TESTMOL_DIR, "wctype_C_alip.mol")))
