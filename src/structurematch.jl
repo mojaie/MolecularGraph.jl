@@ -16,6 +16,28 @@ end
 
 
 """
+    evaluate_query(matches_literal, qtree::QueryTree, node::Integer) -> Bool
+
+Evaluate the subtree of `qtree` at `node`, where `matches_literal(p::QueryNode) -> Bool`
+tells whether an atom or a bond has the property `p`. Stereochemistry is ignored here (see
+`node_stereo_match`).
+"""
+function evaluate_query(
+        matches_literal::F, qtree::QueryTree, node::Integer) where F
+    p = qtree.vprops[node]
+    p.operator === :any && return true
+    p.operator === :eq && return p.key in (:stereo, :direction) || matches_literal(p)
+    children = outneighbors(qtree.graph, node)
+    p.operator === :not && return !evaluate_query(matches_literal, qtree, only(children))
+    is_and = p.operator === :and
+    for child in children
+        evaluate_query(matches_literal, qtree, child) === is_and || return !is_and
+    end
+    return is_and
+end
+
+
+"""
     vmatchgen(mol1::MolGraph, mol2::MolGraph) -> Function
     vmatchgen(mol1::MolGraph{T1,V1,E1}, mol2::MolGraph{T2,V2,E2}
         ) where {T1,T2,V1,V2<:QueryTree,E1,E2} -> Function
@@ -69,36 +91,15 @@ function vmatchgen(mol1::SimpleMolGraph, mol2::T) where T <: QueryMolGraph
     return function (v1, v2)
         haskey(matches, v1) && haskey(matches[v1], v2) && return matches[v1][v2]
         qtree = mol2[v2]
-        nodes = QueryNode[
-            qand(),
-            qeq(:symbol, descriptor_string(descriptors, :symbol, v1)),
-            qeq(:isaromatic, descriptor_string(descriptors, :isaromatic, v1)),
-            qeq(:charge, descriptor_string(descriptors, :charge, v1)),
-            qeq(:isotope, descriptor_string(descriptors, :isotope, v1)),
-            qeq(:connectivity, descriptor_string(descriptors, :connectivity, v1)),
-            qeq(:degree, descriptor_string(descriptors, :degree, v1)),
-            qeq(:valence, descriptor_string(descriptors, :valence, v1)),
-            qeq(:total_hydrogens, descriptor_string(descriptors, :total_hydrogens, v1)),
-            qeq(:smallest_ring, descriptor_string(descriptors, :smallest_ring, v1)),
-            qeq(:ring_count, descriptor_string(descriptors, :ring_count, v1))
-        ]
-        edges = [(1, i) for i in 2:length(nodes)]
-        # Recursive queries depend on the environment of the atom in mol1, which cannot be
-        # inferred from the descriptors above. Evaluate them by substructure match and
-        # add the results as literals (e.g. $(NC=O) or !$(NC=O)).
-        for p in unique(get(querypropmap(qtree), :recursive, QueryNode[]))
-            haskey(recursive, p.value) || (recursive[p.value] = smartstomol(p.value))
-            if has_substruct_match_mandatory(mol1, recursive[p.value], Dict(v1 => 1))
-                push!(nodes, p)
-                push!(edges, (1, length(nodes)))
-            else
-                push!(nodes, qnot())
-                push!(edges, (1, length(nodes)))
-                push!(nodes, p)
-                push!(edges, (length(nodes) - 1, length(nodes)))
+        res = evaluate_query(qtree, root(qtree)) do p
+            # Recursive queries depend on the environment of the atom in mol1, so evaluate
+            # them by substructure match.
+            if p.key === :recursive
+                haskey(recursive, p.value) || (recursive[p.value] = smartstomol(p.value))
+                return has_substruct_match_mandatory(mol1, recursive[p.value], Dict(v1 => 1))
             end
+            return descriptor_string(descriptors, p.key, v1) == p.value
         end
-        res = querymatch(QueryAtom(edges, nodes), qtree, false, Dict{String,Dict{String,Bool}}())
         haskey(matches, v1) || (matches[v1] = Dict{Int,Bool}())
         matches[v1][v2] = res
         return res
@@ -155,16 +156,10 @@ function ematchgen(mol1::SimpleMolGraph, mol2::QueryMolGraph)
     ernk1 = edge_rank(mol1)
     return function (e1, e2)
         haskey(matches, e1) && haskey(matches[e1], e2) && return matches[e1][e2]
-        e1q = QueryBond(
-            [(1, 2), (1, 3), (1, 4)],
-            [
-                qand(),
-                qeq(:order, descriptor_string(descriptors, :order, ernk1[e1])),
-                qeq(:is_in_ring, descriptor_string(descriptors, :is_in_ring, ernk1[e1])),
-                qeq(:isaromatic, descriptor_string(descriptors, :isaromatic, ernk1[e1]))
-            ]
-        )
-        res = querymatch(e1q, mol2[e2], false, Dict{String,Dict{String,Bool}}())
+        qtree = mol2[e2]
+        res = evaluate_query(qtree, root(qtree)) do p
+            return descriptor_string(descriptors, p.key, ernk1[e1]) == p.value
+        end
         haskey(matches, e1) || (matches[e1] = Dict{Edge{Int},Bool}())
         matches[e1][e2] = res
         return res

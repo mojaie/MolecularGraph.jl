@@ -135,6 +135,26 @@ end
     @test !has_substruct_match(pyrrole, sixmem)
 end
 
+@testset "negatedquery" begin
+    water = smilestomol("O")
+    methylamine = smilestomol("CN")
+    hetero = smartstomol("[!C;!N]")
+    @test has_substruct_match(water, hetero)
+    @test !has_substruct_match(methylamine, hetero)
+
+    ethylene = smilestomol("C=C")
+    ethane = smilestomol("CC")
+    notsingle = smartstomol("*!-*")
+    @test has_substruct_match(ethylene, notsingle)
+    @test !has_substruct_match(ethane, notsingle)
+
+    ester = smilestomol("COC(=O)C(F)(F)F")
+    ketone = smilestomol("CC(=O)C(F)(F)F")
+    activated = smartstomol(raw"[$(C(=O));!$(C-N);!$(C-O);!$(C-S)]C(F)(F)(F)")
+    @test !has_substruct_match(ester, activated)
+    @test has_substruct_match(ketone, activated)
+end
+
 @testset "disconnectedquery" begin
     hetero1 = smilestomol("CCN(O)[O-]")
     hetero2 = smilestomol("CCN=N")
