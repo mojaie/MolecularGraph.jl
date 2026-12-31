@@ -9,6 +9,10 @@
 - `ConstraintArrayMCIS` and `ConstraintArrayMCES` have a new field `vattrs` (the attribute of
   each vertex) after `nv`. Constraints serialized by earlier versions must be regenerated.
 - The `wclogp` contribution of ionic halogens (`Hal`) was -0.2996 instead of -2.996.
+- Some SMARTS queries with negated terms did not match or matched wrong atoms and bonds
+  (e.g. `[!C;!N]` did not match oxygen, and `*!-*` did not match a double bond).
+- SMARTS substructure search is faster, as atoms and bonds are now evaluated directly by the
+  query instead of by a satisfiability test.
 
 ## v1.1.1
 
